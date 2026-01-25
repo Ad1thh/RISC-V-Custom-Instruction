@@ -1,0 +1,43 @@
+# Vivado Project Files
+*.cache/
+*.hw/
+*.ip_user_files/
+*.sim/
+*.runs/
+*.log
+*.jou
+*.str
+*.debug
+*.rpt
+*.dcp
+*.bit
+
+# Vivado Temporary Files
+.Xil/
+vivado*.backup.*
+*.wdb
+
+# OS Files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# User-specific files
+*.swp
+*~
+.project
+.cproject
+.settings/
+
+# Keep these files
+!*.xpr
+!*.wcfg
+!*.v
+!*.vh
+!*.sv
+!*.vhd
+!*.hex
+!*.png
+!*.jpg
+!*.md
+!*.txt
