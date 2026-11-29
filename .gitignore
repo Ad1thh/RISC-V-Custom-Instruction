@@ -16,6 +16,16 @@
 .Xil/
 vivado*.backup.*
 *.wdb
+*.pb
+xsim.dir/
+vivado_proj/
+dfx_runtime.txt
+
+# Open-Source Simulation Outputs
+build/
+*.vvp
+*.vcd
+*.trace
 
 # OS Files
 .DS_Store

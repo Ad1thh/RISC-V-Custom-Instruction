@@ -1,9 +1,8 @@
 # RISC-V Custom Instruction — Rotate Right (`ROR`) on PicoRV32
 
-An RV32I RTL extension based on the **PicoRV32** processor core (`picorv32_axi` / `picorv32_core`) that adds a custom 32-bit circular **Rotate Right (`ror`)** instruction (`instr_ror`) and verifies execution using AMD/Xilinx **Vivado 2024.2** behavioral simulation (XSim) targeting an Artix-7 device (`xc7a100tcsg324-3`).
+[![RTL Simulation](https://github.com/Ad1thh/RISC-V-Custom-Instruction/actions/workflows/sim.yml/badge.svg)](https://github.com/Ad1thh/RISC-V-Custom-Instruction/actions/workflows/sim.yml)
 
-> [!NOTE]
-> **Missing RTL & Testbench Dependency:** [RISCV_Custom_Instruction.xpr](RISCV_Custom_Instruction.xpr) currently references `../picorv32-main/picorv32.v` and `../picorv32-main/testbench.v` outside this repository directory. Those modified Verilog source files are not yet committed here and must be present at that relative path (or moved into the repo) before running simulation from a fresh clone.
+An RV32I RTL extension based on the **PicoRV32** processor core (`picorv32_axi` / `picorv32_core`) that adds a custom 32-bit circular **Rotate Right (`ror`)** instruction (`instr_ror`) in [rtl/picorv32.v](rtl/picorv32.v), verified with a self-checking AXI testbench ([tb/testbench.v](tb/testbench.v)) and AMD/Xilinx **Vivado** behavioral simulation (XSim) targeting Artix-7 (`xc7a100tcsg324-3`).
 
 ---
 
@@ -32,57 +31,52 @@ Unlike logical right shift (`srl`), which fills vacated upper bits with zeros, `
 
 - **Assembly Syntax:** `ror rd, rs1, rs2`
 - **Semantics:** `rd = (rs1 >> shamt) | (rs1 << ((32 - shamt) & 31))` where `shamt = rs2[4:0]`
-- **Example Encoding (`firmware/firmware.hex`):** `0x4220D1B3` → `ror x3, x1, x2` (`funct7=0x21`, `rs2=x2`, `rs1=x1`, `funct3=0x5`, `rd=x3`, `opcode=0x33`)
+- **Example Encoding:** `0x42B55633` → `ror x12, x10, x11` (`funct7=0x21`, `rs2=x11`, `rs1=x10`, `funct3=0x5`, `rd=x12`, `opcode=0x33`)
 
 ---
 
-## Test Firmware
+## RTL Implementation Summary
 
-### Committed Hex File (`firmware/firmware.hex`)
+Changes in [rtl/picorv32.v](rtl/picorv32.v):
+- **Decode (`instr_ror`):** Decodes `is_alu_reg_reg && funct3 == 3'b101 && funct7 == 7'b0100001`, resets `instr_ror` on `!resetn`, excludes `instr_ror` from `instr_trap`, and maps `"ror"` in `new_ascii_instr` for simulation trace visibility.
+- **Single-Cycle ALU Execution (`alu_ror`):** Computes circular right rotation across `reg_op1` and `reg_op2[4:0]` (with explicit `shamt == 0` bypass) for both `TWO_CYCLE_ALU = 0` and `TWO_CYCLE_ALU = 1`, routing `alu_ror` to `alu_out` in `cpu_state_exec` regardless of `BARREL_SHIFTER`.
 
-| Word Index | Machine Code | Decoded Instruction | Notes |
-| :---: | :---: | :--- | :--- |
-| `0` | `80000093` | `addi x1, x0, -2048` | Loads `0xFFFFF800` into `x1` |
-| `1` | `00400113` | `addi x2, x0, 4` | Loads shift amount `4` into `x2` |
-| `2` | `4220D1B3` | `ror x3, x1, x2` | Custom rotate-right instruction |
-| `3` | `00000013` | `nop` (`addi x0, x0, 0`) | Pipeline padding |
-| `4` | `0000006F` | `jal x0, 0` | Halt loop |
+---
 
-### Waveform Verification Program (`mem/memory[0..12]`)
+## Self-Checking Verification Firmware
 
-The simulation captures (`Simulation_Part-1.png` and `Simulation_Part-2.png`) execute a 13-instruction sequence comparing baseline RV32I operations (`add`, `sll`, `srl`) with `ror`:
+The verification program in [firmware/test_ror.S](firmware/test_ror.S) and [firmware/firmware.hex](firmware/firmware.hex) is generated reproducibly by [firmware/gen_firmware.py](firmware/gen_firmware.py) (75 RV32I + `ror` instructions):
 
-| Word Index | Machine Code | Decoded Instruction | Observed Register Writeback |
-| :---: | :---: | :--- | :--- |
-| `0` | `00500093` | `addi x1, x0, 5` | `x1 = 0x00000005` (`5`) |
-| `1` | `00700113` | `addi x2, x0, 7` | `x2 = 0x00000007` (`7`) |
-| `2` | `002081b3` | `add x3, x1, x2` | `x3 = 0x0000000C` (`12`) |
-| `3` | `00100213` | `addi x4, x0, 1` | `x4 = 0x00000001` (`1`) |
-| `4` | `00400293` | `addi x5, x0, 4` | `x5 = 0x00000004` (`4`) |
-| `5` | `00521333` | `sll x6, x4, x5` | `x6 = 0x00000010` (`16`) |
-| `6` | `02000393` | `addi x7, x0, 32` | `x7 = 0x00000020` (`32`) |
-| `7` | `00200413` | `addi x8, x0, 2` | `x8 = 0x00000002` (`2`) |
-| `8` | `0083d4b3` | `srl x9, x7, x8` | `x9 = 0x00000008` (`8`) |
-| `9` | `80000537` | `lui x10, 0x80000` | `x10 = 0x80000000` |
-| `10` | `00400593` | `addi x11, x0, 4` | `x11 = 0x00000004` (`4`) |
-| `11` | `42b5d633` | `ror x12, x11, x11` | `instr_ror` asserted; `x12 = 0x00800000` in waveform |
-| `12` | `0000006f` | `jal x0, 0` | Halt loop |
+| Test Case | Instruction / Operation | Expected Result |
+| :--- | :--- | :--- |
+| Baseline `add` | `5 + 7` | `0x0000000C` |
+| Baseline `sll` | `1 << 4` | `0x00000010` |
+| Baseline `srl` | `32 >> 2` | `0x00000008` |
+| `ror` MSB wrap | `0x80000000` ROR `4` | `0x08000000` |
+| `ror` byte wrap | `0x12345678` ROR `8` | `0x78123456` |
+| `ror` zero shift | `0xDEADBEEF` ROR `0` | `0xDEADBEEF` |
+| `ror` mod-32 mask | `0x0000000F` ROR `36` (`shamt=4`) | `0xF0000000` |
+| `ror` `shamt = 31` | `0x00000001` ROR `31` | `0x00000002` |
+| `ror` to `x0` | `ror x0, x10, x11` | `0x00000000` |
+
+On success, firmware prints `PASS` to UART MMIO (`0x1000_0000`), writes `123456789` to `0x2000_0000`, and executes `ebreak`:
+```text
+PASS
+TRAP after 210 clock cycles
+ALL TESTS PASSED.
+```
 
 ---
 
 ## Simulation Waveforms
 
-Waveforms are pre-configured in [testbench_behav.wcfg](testbench_behav.wcfg) under hierarchy `/testbench/top/uut/picorv32_core` and `/testbench/top/mem`.
+Waveforms are pre-configured in [testbench_behav.wcfg](testbench_behav.wcfg) under `/testbench/top/uut/picorv32_core` and `/testbench/top/mem`.
 
 ### Instruction Decode, Register File & Memory Contents
-
-Shows instruction fetch over AXI (`mem_axi_rdata`), `mem/memory[0..12]`, decode strobes (`instr_sll`, `instr_srl`, `instr_ror`), and resulting `cpuregs` values:
 
 ![Simulation Part 1 — Instruction Decode and Register File](Simulation_Part-1.png)
 
 ### CPU FSM States, ALU I/O & Writeback
-
-Shows `clk`, `resetn`, `cpu_state[7:0]` (`FETCH = 0x40`, `DECODE/LD_RS1 = 0x20`, `EXECUTE = 0x08`, `SHIFT = 0x04`), `reg_op1`, `reg_op2`, `alu_out`, `cpuregs_rs1`, `cpuregs_rs2`, `cpuregs_write`, and `cpuregs_wrdata`:
 
 ![Simulation Part 2 — CPU FSM and ALU Datapath](Simulation_Part-2.png)
 
@@ -92,39 +86,55 @@ Shows `clk`, `resetn`, `cpu_state[7:0]` (`FETCH = 0x40`, `DECODE/LD_RS1 = 0x20`,
 
 ```text
 RISC-V-Custom-Instruction/
+├── .github/workflows/
+│   └── sim.yml                   # CI workflow (firmware regeneration check + Icarus Verilog sim)
+├── constrs/
+│   └── artix7.xdc                # 100 MHz clock constraint for Artix-7 (xc7a100tcsg324-3)
 ├── firmware/
-│   └── firmware.hex              # Machine-code test program (5 instructions)
-├── RISCV_Custom_Instruction.xpr  # AMD/Xilinx Vivado 2024.2 project (Part: xc7a100tcsg324-3)
+│   ├── firmware.hex              # Self-checking machine-code hex image (75 instructions)
+│   ├── gen_firmware.py           # Reproducible Python assembler/hex generator
+│   └── test_ror.S                # Annotated RV32I + ROR assembly source
+├── rtl/
+│   └── picorv32.v                # Modified PicoRV32 core with custom instr_ror support
+├── scripts/
+│   ├── create_project.tcl        # Vivado Tcl script to rebuild the project cleanly
+│   ├── run_sim.sh                # Icarus Verilog (iverilog/vvp) CLI simulation script
+│   └── run_xsim.ps1              # Vivado XSim (xvlog/xelab/xsim) PowerShell runner
+├── tb/
+│   └── testbench.v               # PicoRV32 AXI4-Lite self-checking testbench
+├── RISCV_Custom_Instruction.xpr  # Vivado 2024.2+ project (Part: xc7a100tcsg324-3)
 ├── testbench_behav.wcfg          # Vivado XSim waveform configuration
-├── Simulation_Part-1.png         # Waveform capture: instructions, decode flags & cpuregs
+├── Simulation_Part-1.png         # Waveform capture: instruction decode & cpuregs
 ├── Simulation_Part-2.png         # Waveform capture: FSM states, ALU I/O & writeback
-├── .gitignore                    # Ignores Vivado build/sim caches while tracking HDL/hex/wcfg
-├── GITHUB_SETUP_GUIDE.md         # Initial repository push guide
+├── LICENSE                       # ISC License
 └── README.md                     # Project documentation
 ```
 
-External files currently referenced by `RISCV_Custom_Instruction.xpr` (not yet in this repo):
-- `../picorv32-main/picorv32.v`
-- `../picorv32-main/testbench.v`
-
 ---
 
-## How to Run Simulation (Vivado)
+## How to Run Simulation
 
-### Prerequisites
-- **AMD/Xilinx Vivado:** `2024.2` or later (XSim)
-- **Modified PicoRV32 Sources:** `picorv32.v` and `testbench.v` containing the `instr_ror` decode/ALU extension and AXI testbench wrapper (`testbench` → `top` → `uut` + `mem`)
+### Option 1: Vivado XSim CLI (Windows PowerShell)
+```powershell
+git clone https://github.com/Ad1thh/RISC-V-Custom-Instruction.git
+cd RISC-V-Custom-Instruction
+.\scripts\run_xsim.ps1
+```
+*(Pass `-VivadoBin "C:\path\to\Vivado\bin"` if Vivado is installed in another location, or `-Gui` to inspect waveforms in XSim with `testbench_behav.wcfg`.)*
 
-### Steps
-1. Clone this repository:
-   ```bash
-   git clone https://github.com/Ad1thh/RISC-V-Custom-Instruction.git
-   cd RISC-V-Custom-Instruction
-   ```
-2. Place `picorv32.v` and `testbench.v` in `../picorv32-main/` relative to the repository root (or add them inside the repo and update the source paths in `RISCV_Custom_Instruction.xpr`).
-3. Open `RISCV_Custom_Instruction.xpr` in Vivado `2024.2+`.
-4. Ensure `testbench` is set as the top module for `sim_1`, and load `testbench_behav.wcfg` if not attached automatically.
-5. Run **Flow Navigator → Simulation → Run Behavioral Simulation** and verify `instr_ror`, `alu_out`, and `cpuregs` transitions.
+### Option 2: Vivado GUI (`2024.2+`)
+1. Open `RISCV_Custom_Instruction.xpr` directly in Vivado (or run `vivado -mode batch -source scripts/create_project.tcl`).
+2. Click **Flow Navigator → Simulation → Run Behavioral Simulation**.
+
+### Option 3: Icarus Verilog (Linux / macOS / CI)
+```bash
+bash scripts/run_sim.sh
+```
+
+### Regenerating Firmware Hex
+```bash
+python3 firmware/gen_firmware.py
+```
 
 ---
 
@@ -132,4 +142,4 @@ External files currently referenced by `RISCV_Custom_Instruction.xpr` (not yet i
 
 - **Author:** Adithyan B ([@Ad1thh](https://github.com/Ad1thh))
 - **Base Core:** Built on [YosysHQ PicoRV32](https://github.com/YosysHQ/picorv32).
-- **License:** No `LICENSE` file is currently included in this repository (upstream PicoRV32 is released under the ISC License).
+- **License:** Released under the [ISC License](LICENSE).

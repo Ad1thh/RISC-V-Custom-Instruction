@@ -1,0 +1,24 @@
+name: RTL Simulation
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  iverilog-sim:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Icarus Verilog
+        run: sudo apt-get update && sudo apt-get install -y iverilog
+
+      - name: Verify firmware generation is up to date
+        run: |
+          python3 firmware/gen_firmware.py
+          git diff --exit-code firmware/firmware.hex firmware/test_ror.S
+
+      - name: Run self-checking RTL simulation
+        run: bash scripts/run_sim.sh
